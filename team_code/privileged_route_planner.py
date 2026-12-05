@@ -4,6 +4,8 @@ simulation environment. The class provides functionalities to create a smooth an
 compute distances to traffic lights and stop signs, handle lane changes, and identify leading and trailing vehicles.
 """
 
+import os
+
 import numpy as np
 import carla
 from scipy.interpolate import interp1d
@@ -442,7 +444,100 @@ class PrivilegedRoutePlanner(object):
       wp = carla_map.get_waypoint(carla.Location(x=route_loc[0], y=route_loc[1], z=route_loc[2]))
       self.route_waypoints.append(wp)
 
+    # Research switch (default: off, the route is unchanged)
+    if float(os.environ.get("SMOOTH_LANE_CHANGE_SECONDS") or 0) > 0:
+      self.smooth_lane_changes(carla_map, vehicle_loc, float(os.environ["SMOOTH_LANE_CHANGE_SECONDS"]))
+
     self.compute_route_info(carla_world, carla_map)
+
+  def smooth_lane_changes(self, carla_map, vehicle_loc, seconds):
+    """
+        Spread every lane change of the route over about `seconds` s of driving.
+        CARLA's GlobalRoutePlanner jumps to a point of the neighbor lane about 5 m ahead, so the expert swings its heading
+        by about 36 degrees and reaches the neighbor lane in 0.6 s. The shift starts at most 10 m before that jump and ends
+        at most 20 m after it (the lane change command is given 20 m before and after it), outside of junctions and only
+        where both lanes exist (it is shorter there, and the jump is kept if less than 10 m remain). Only the expert's own
+        route changes: the leaderboard route and its commands stay as they are.
+
+        Args:
+            carla_map (carla.Map): The CARLA map object.
+            vehicle_loc (carla.Location): The initial location of the vehicle.
+            seconds (float): Time the lane change should take at the expert's target speed.
+        """
+    lane_changes = (RoadOption.CHANGELANELEFT, RoadOption.CHANGELANERIGHT)
+    wps, ppm = self.route_waypoints, self.points_per_meter
+    points = self.route_points.copy()
+    commands = list(self.commands)
+    self.compute_speed_limits(carla_map)
+    start = int(np.argmin(np.linalg.norm(points[:, :2] - np.array([vehicle_loc.x, vehicle_loc.y]), axis=1)))
+
+    # The jumps: the route switches to the neighbor lane of the same road while a lane change is commanded
+    jumps = [
+        i for i in range(max(start, 1), len(wps)) if self.commands[i] in lane_changes and
+        wps[i].road_id == wps[i - 1].road_id and wps[i].section_id == wps[i - 1].section_id and
+        wps[i].lane_id != wps[i - 1].lane_id and wps[i].lane_id * wps[i - 1].lane_id > 0
+    ]
+
+    def lane_shift(i, jump, to_left):
+      # Vector from the center of the lane of route point i to the center of the other lane of this lane change (None if
+      # that lane does not exist here). Added to the route point, not used as a point: get_waypoint is coarse along bends.
+      own = wps[i]
+      other = own.get_left_lane() if to_left == (i < jump) else own.get_right_lane()
+      if own.is_junction or other is None or other.lane_type != carla.LaneType.Driving or other.lane_id * own.lane_id < 0:
+        return None
+      own, other = own.transform.location, other.transform.location
+      return np.array([other.x - own.x, other.y - own.y, other.z - own.z])
+
+    def on_lane(i):
+      # False on the diagonal between the two lanes
+      right, loc = wps[i].transform.get_right_vector(), wps[i].transform.location
+      return abs((points[i][0] - loc.x) * right.x + (points[i][1] - loc.y) * right.y) < 0.05
+
+    for k, jump in enumerate(jumps):
+      to_left = self.commands[jump] == RoadOption.CHANGELANELEFT
+      speed = self.config.ratio_target_speed_limit * self.speed_limits[jump]
+      # The car starts from a standstill: it drives about 15 m in the first 3 s
+      length = min(max(seconds * speed, 15.), 15. + (jump - start) / ppm, 30.)
+      low = start if k == 0 else (jumps[k - 1] + jump) // 2
+      high = len(wps) if k + 1 == len(jumps) else (jump + jumps[k + 1]) // 2
+
+      # Last point on the old lane and first point on the new lane: the diagonal lies between them
+      off, on = jump - 1, jump
+      while off > low and not on_lane(off):
+        off -= 1
+      while on < high - 1 and not on_lane(on):
+        on += 1
+      shift_off, shift_on = lane_shift(off, jump, to_left), lane_shift(on, jump, to_left)
+      if shift_off is None or shift_on is None:
+        continue
+
+      total = int(length * ppm)
+      first, last = off, on + 1  # the shift covers the points [first, last)
+      old_lane = {off: points[off], on: points[on] + shift_on}
+      new_lane = {off: points[off] + shift_off, on: points[on]}
+      for i in range(off + 1, on):
+        part = (i - off) / (on - off)
+        old_lane[i] = (1. - part) * old_lane[off] + part * old_lane[on]
+        new_lane[i] = (1. - part) * new_lane[off] + part * new_lane[on]
+      while jump - first < total // 3 and first > low and (shift := lane_shift(first - 1, jump, to_left)) is not None:
+        first -= 1
+        old_lane[first], new_lane[first] = points[first], points[first] + shift
+      while last - first < total and last < high and (shift := lane_shift(last, jump, to_left)) is not None:
+        old_lane[last], new_lane[last] = points[last] + shift, points[last]
+        last += 1
+      if last - first < 10 * ppm:
+        continue
+
+      for i in range(first, last):
+        factor = self._smooth_transition((i - first) / (last - first))
+        points[i] = (1. - factor) * old_lane[i] + factor * new_lane[i]
+        commands[i] = RoadOption.CHANGELANELEFT if to_left else RoadOption.CHANGELANERIGHT
+
+    self.route_points = points
+    self.original_route_points = np.copy(points)
+    self.commands = np.array(commands)
+    self.commands_orig = self.commands.copy()
+    self.route_waypoints = [carla_map.get_waypoint(carla.Location(x=p[0], y=p[1], z=p[2])) for p in points]
 
   def compute_rotation_angles(self, route_points):
     """
