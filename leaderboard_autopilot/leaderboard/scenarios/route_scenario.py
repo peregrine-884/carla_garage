@@ -120,7 +120,8 @@ def parked_vehicles_mode():
     Research switch PARKED_VEHICLES (environment variable):
       unset / 'on' : as Leaderboard 2.0, parked cars (static.prop.mesh of leaderboard.utils.parked_vehicles; only Town12
                      and Town13 have slots) are spawned near the ego along the route (the behaviour before this switch)
-      'off'        : no parked car is spawned
+      'off'        : no parked car is spawned, and the evaluator (leaderboard_evaluator_local.py) hides the vehicle-like
+                     environment objects built into the map (Car, Truck, Bus, Motorcycle, Bicycle, Rider, Train)
     """
     mode = os.environ.get('PARKED_VEHICLES', 'on').strip().lower()
     if mode in ('', 'on'):

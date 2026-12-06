@@ -30,7 +30,7 @@ from srunner.scenariomanager.timer import GameTime
 from srunner.scenariomanager.watchdog import Watchdog
 
 from leaderboard.scenarios.scenario_manager_local import ScenarioManager
-from leaderboard.scenarios.route_scenario import RouteScenario, background_traffic_mode, traffic_control_mode
+from leaderboard.scenarios.route_scenario import RouteScenario, background_traffic_mode, traffic_control_mode, parked_vehicles_mode
 from leaderboard.envs.sensor_interface import SensorConfigurationInvalid
 from leaderboard.autoagents.agent_wrapper_local import AgentError, validate_sensor_configuration
 from leaderboard.utils.statistics_manager_local import StatisticsManager, FAILURE_MESSAGES
@@ -322,6 +322,18 @@ class LeaderboardEvaluator(object):
                     break
             print("TRAFFIC_CONTROL=off: {} traffic lights set green and frozen in {} ({} attempt(s), not green: {})".format(
                 len(lights), town, attempt + 1, not_green), flush=True)
+
+        if parked_vehicles_mode() == 'off':
+            # The small towns have cars, vans, motorbikes and bicycles built into the map (environment objects, not
+            # actors: no annotation, but seen by the cameras and the LiDAR; Town01 11 ... Town10HD 47, 12/06 14:5x).
+            # Hidden for the whole route; the leaderboard's parked cars of Town12/13 are not spawned (route_scenario.py).
+            labels = [getattr(carla.CityObjectLabel, n) for n in ('Car', 'Truck', 'Bus', 'Motorcycle', 'Bicycle', 'Rider', 'Train')
+                      if hasattr(carla.CityObjectLabel, n)]
+            ids = {o.id for label in labels for o in self.world.get_environment_objects(label)}
+            if ids:
+                self.world.enable_environment_objects(ids, False)
+            self.world.tick()
+            print("PARKED_VEHICLES=off: {} vehicle-like map objects hidden in {}".format(len(ids), town), flush=True)
 
         map_name = CarlaDataProvider.get_map().name.split("/")[-1]
         if map_name != town:
