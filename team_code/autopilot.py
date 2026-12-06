@@ -294,6 +294,27 @@ class AutoPilot(autonomous_agent_local.AutonomousAgent):
 
     return vehicle_state
 
+  def _keep_lights_green(self):
+    """
+    TRAFFIC_CONTROL=off (no-traffic collection, 2026-12-06): the evaluator turns every light green and freezes it at the
+    start of a route, but in a large map (Town12 / Town13) the lights far from the ego are dormant then and wake up
+    later in their own state (hundreds stayed red in the first runs). Every 10 ticks, any light that is not green is
+    set green and frozen again; the change shows from the next tick, long before a woken light (at the actor active
+    distance, 650 m) is near the ego.
+    """
+    fixed = 0
+    ego = self._vehicle.get_location()
+    for light in self._world.get_actors().filter('traffic.traffic_light*'):
+      # only lights within 600 m (awake; the dormant ones of a large map do not take the change)
+      if light.state != carla.TrafficLightState.Green and light.get_location().distance(ego) < 600.0:
+        light.set_state(carla.TrafficLightState.Green)
+        light.freeze(True)
+        fixed += 1
+    self.lights_fixed = getattr(self, 'lights_fixed', 0) + fixed
+    if fixed and self.step % 200 == 0:
+      print('TRAFFIC_CONTROL=off: step {}: {} light(s) set green again ({} so far)'.format(
+          self.step, fixed, self.lights_fixed), flush=True)
+
   def run_step(self, input_data, timestamp, sensors=None, plant=False):
     """
         Run a single step of the agent's control loop.
@@ -335,6 +356,9 @@ class AutoPilot(autonomous_agent_local.AutonomousAgent):
         Returns:
             tuple: A tuple containing the control commands (steer, throttle, brake) and the driving data.
         """
+    if os.environ.get('TRAFFIC_CONTROL', 'on').strip().lower() == 'off' and self.step % 10 == 0:
+      self._keep_lights_green()
+
     tick_data = self.tick_autopilot(input_data)
     ego_position = tick_data["gps"]
 
