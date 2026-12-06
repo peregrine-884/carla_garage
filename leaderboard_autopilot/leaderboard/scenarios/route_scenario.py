@@ -115,6 +115,21 @@ def traffic_control_mode():
     raise ValueError("TRAFFIC_CONTROL must be 'on' or 'off', got '{}'".format(mode))
 
 
+def parked_vehicles_mode():
+    """
+    Research switch PARKED_VEHICLES (environment variable):
+      unset / 'on' : as Leaderboard 2.0, parked cars (static.prop.mesh of leaderboard.utils.parked_vehicles; only Town12
+                     and Town13 have slots) are spawned near the ego along the route (the behaviour before this switch)
+      'off'        : no parked car is spawned
+    """
+    mode = os.environ.get('PARKED_VEHICLES', 'on').strip().lower()
+    if mode in ('', 'on'):
+        return 'on'
+    if mode == 'off':
+        return 'off'
+    raise ValueError("PARKED_VEHICLES must be 'on' or 'off', got '{}'".format(mode))
+
+
 class RouteScenario(BasicScenario):
 
     """
@@ -161,6 +176,9 @@ class RouteScenario(BasicScenario):
 
         self._parked_ids = []
         self._get_parking_slots()
+        if parked_vehicles_mode() == 'off':
+            print("PARKED_VEHICLES=off: {} parking slots near the route left empty".format(len(self.available_parking_locations)), flush=True)
+            self.available_parking_locations = []
 
         super(RouteScenario, self).__init__(
             config.name, [ego_vehicle], config, world, debug_mode > 3, False, criteria_enable
