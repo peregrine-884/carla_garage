@@ -289,16 +289,6 @@ class LeaderboardEvaluator(object):
             self.traffic_manager.set_hybrid_physics_mode(False)
 
         self.world.reset_all_traffic_lights()
-        if traffic_control_mode() == 'off':
-            # Every light of the town green and frozen for the whole route (TRAFFIC_CONTROL=off, route_scenario.py).
-            # Lights of a large map (Town12 / Town13) that are not actors yet are frozen by freeze_all_traffic_lights
-            # in the state the server gives them; the trial checks the light states in the records.
-            lights = self.world.get_actors().filter('traffic.traffic_light*')
-            for light in lights:
-                light.set_state(carla.TrafficLightState.Green)
-            self.world.freeze_all_traffic_lights(True)
-            print("TRAFFIC_CONTROL=off: {} traffic lights set green and frozen in {}".format(len(lights), town),
-                  flush=True)
         CarlaDataProvider.set_client(self.client)
         CarlaDataProvider.set_traffic_manager_port(self.traffic_manager_port)
         CarlaDataProvider.set_world(self.world)
@@ -312,6 +302,26 @@ class LeaderboardEvaluator(object):
 
         # Wait for the world to be ready
         self.world.tick()
+
+        if traffic_control_mode() == 'off':
+            # Every light of the town green and frozen for the whole route (TRAFFIC_CONTROL=off, route_scenario.py).
+            # After the first tick of the loaded world: set before it (c6c9db4), the lights' own start-up put part of
+            # them back to red and the freeze kept that (Town03, 12/06 14:1x). Checked after one more tick, set again
+            # up to three times. Lights of a large map that are not actors yet are not covered; the trial checks the
+            # light states in the records.
+            for attempt in range(3):
+                lights = self.world.get_actors().filter('traffic.traffic_light*')
+                self.world.freeze_all_traffic_lights(True)
+                for light in lights:
+                    light.set_state(carla.TrafficLightState.Green)
+                    light.freeze(True)
+                self.world.tick()
+                not_green = [l.id for l in self.world.get_actors().filter('traffic.traffic_light*')
+                             if l.state != carla.TrafficLightState.Green]
+                if not not_green:
+                    break
+            print("TRAFFIC_CONTROL=off: {} traffic lights set green and frozen in {} ({} attempt(s), not green: {})".format(
+                len(lights), town, attempt + 1, not_green), flush=True)
 
         map_name = CarlaDataProvider.get_map().name.split("/")[-1]
         if map_name != town:
