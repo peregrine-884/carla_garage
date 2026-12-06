@@ -86,14 +86,33 @@ def background_traffic_mode():
       'town'               : as the Leaderboard 1.0 route scenario: a fixed number of Traffic Manager vehicles of
                              any 'vehicle.*' blueprint on random spawn points of the whole town, and no Background
                              Activity. For routes without scenarios (the scenarios rely on the Background Activity).
-    The evaluator recreates the traffic manager after the town is loaded in this mode (leaderboard_evaluator_local).
+      'none'               : no background vehicles at all and no Background Activity; routes without scenarios
+                             only (the no-traffic collection of 2026-12-06: the ego drives alone).
+    The evaluator recreates the traffic manager after the town is loaded in the 'town' mode (leaderboard_evaluator_local).
     """
     mode = os.environ.get('BACKGROUND_TRAFFIC', 'around_ego').strip().lower()
     if mode in ('', 'around_ego'):
         return 'around_ego'
-    if mode == 'town':
-        return 'town'
-    raise ValueError("BACKGROUND_TRAFFIC must be 'around_ego' or 'town', got '{}'".format(mode))
+    if mode in ('town', 'none'):
+        return mode
+    raise ValueError("BACKGROUND_TRAFFIC must be 'around_ego', 'town' or 'none', got '{}'".format(mode))
+
+
+def traffic_control_mode():
+    """
+    Research switch TRAFFIC_CONTROL (environment variable):
+      unset / 'on' : traffic lights cycle, the expert obeys lights and stop signs, red-light and stop infractions count
+                     (the behaviour before this switch existed)
+      'off'        : the evaluator turns every traffic light of the town green and freezes it at the start of each
+                     route, the expert (team_code/autopilot.py) ignores lights and stop signs, and the route has no
+                     red-light or stop-sign criterion. The light and sign meshes stay in the images (lights show green).
+    """
+    mode = os.environ.get('TRAFFIC_CONTROL', 'on').strip().lower()
+    if mode in ('', 'on'):
+        return 'on'
+    if mode == 'off':
+        return 'off'
+    raise ValueError("TRAFFIC_CONTROL must be 'on' or 'off', got '{}'".format(mode))
 
 
 class RouteScenario(BasicScenario):
@@ -494,6 +513,11 @@ class RouteScenario(BasicScenario):
         """
         Set other_actors to the superset of all scenario actors
         """
+        if background_traffic_mode() == 'none':
+            if config.scenario_configs:
+                raise ValueError("BACKGROUND_TRAFFIC=none is for routes without scenarios, this route has {}".format(
+                    len(config.scenario_configs)))
+            print("BACKGROUND_TRAFFIC=none: no background vehicles in {}".format(config.town), flush=True)
         if background_traffic_mode() == 'town':
             if config.scenario_configs:
                 raise ValueError("BACKGROUND_TRAFFIC=town is for routes without scenarios, this route has {}".format(
@@ -597,8 +621,9 @@ class RouteScenario(BasicScenario):
         # 'Normal' criteria
         criteria.add_child(OutsideRouteLanesTest(self.ego_vehicles[0], route=self.route))
         criteria.add_child(CollisionTest(self.ego_vehicles[0], name="CollisionTest"))
-        criteria.add_child(RunningRedLightTest(self.ego_vehicles[0]))
-        criteria.add_child(RunningStopTest(self.ego_vehicles[0]))
+        if traffic_control_mode() == 'on':
+            criteria.add_child(RunningRedLightTest(self.ego_vehicles[0]))
+            criteria.add_child(RunningStopTest(self.ego_vehicles[0]))
         criteria.add_child(MinimumSpeedRouteTest(self.ego_vehicles[0], self.route, checkpoints=4, name="MinSpeedTest"))
 
         # These stop the route early to save computational time

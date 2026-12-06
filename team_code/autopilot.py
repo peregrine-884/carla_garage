@@ -341,6 +341,11 @@ class AutoPilot(autonomous_agent_local.AutonomousAgent):
     # Waypoint planning and route generation
     route_np, route_wp, _, distance_to_next_traffic_light, next_traffic_light, distance_to_next_stop_sign,\
                                     next_stop_sign, speed_limit = self._waypoint_planner.run_step(ego_position)
+    if os.environ.get('TRAFFIC_CONTROL', 'on').strip().lower() == 'off':
+      # No-traffic collection (2026-12-06, leaderboard route_scenario.traffic_control_mode): the lights are frozen
+      # green and the expert ignores lights and stop signs, so it never stops for them.
+      distance_to_next_traffic_light, next_traffic_light = np.inf, None
+      distance_to_next_stop_sign, next_stop_sign = np.inf, None
 
     # Extract relevant route information
     self.remaining_route = route_np[self.config.tf_first_checkpoint_distance:][::self.config.points_per_meter]

@@ -30,7 +30,7 @@ from srunner.scenariomanager.timer import GameTime
 from srunner.scenariomanager.watchdog import Watchdog
 
 from leaderboard.scenarios.scenario_manager_local import ScenarioManager
-from leaderboard.scenarios.route_scenario import RouteScenario, background_traffic_mode
+from leaderboard.scenarios.route_scenario import RouteScenario, background_traffic_mode, traffic_control_mode
 from leaderboard.envs.sensor_interface import SensorConfigurationInvalid
 from leaderboard.autoagents.agent_wrapper_local import AgentError, validate_sensor_configuration
 from leaderboard.utils.statistics_manager_local import StatisticsManager, FAILURE_MESSAGES
@@ -289,6 +289,16 @@ class LeaderboardEvaluator(object):
             self.traffic_manager.set_hybrid_physics_mode(False)
 
         self.world.reset_all_traffic_lights()
+        if traffic_control_mode() == 'off':
+            # Every light of the town green and frozen for the whole route (TRAFFIC_CONTROL=off, route_scenario.py).
+            # Lights of a large map (Town12 / Town13) that are not actors yet are frozen by freeze_all_traffic_lights
+            # in the state the server gives them; the trial checks the light states in the records.
+            lights = self.world.get_actors().filter('traffic.traffic_light*')
+            for light in lights:
+                light.set_state(carla.TrafficLightState.Green)
+            self.world.freeze_all_traffic_lights(True)
+            print("TRAFFIC_CONTROL=off: {} traffic lights set green and frozen in {}".format(len(lights), town),
+                  flush=True)
         CarlaDataProvider.set_client(self.client)
         CarlaDataProvider.set_traffic_manager_port(self.traffic_manager_port)
         CarlaDataProvider.set_world(self.world)
