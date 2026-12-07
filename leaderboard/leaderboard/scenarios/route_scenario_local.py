@@ -600,8 +600,11 @@ class RouteScenario(BasicScenario):
         criteria.append(completion_criterion)
         criteria.append(outsidelane_criterion)
         criteria.append(collision_criterion)
-        criteria.append(red_light_criterion)
-        criteria.append(stop_criterion)
+        # Research: LB1_NO_LIGHT_STOP_TESTS=1 leaves the red-light and stop-sign tests out (runs without traffic
+        # rules: the lights are frozen green by the agent and the stop signs are not part of the task). Default: both.
+        if os.environ.get('LB1_NO_LIGHT_STOP_TESTS') != '1':
+            criteria.append(red_light_criterion)
+            criteria.append(stop_criterion)
         criteria.append(route_criterion)
         criteria.append(blocked_criterion)
 
